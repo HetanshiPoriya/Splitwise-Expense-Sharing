@@ -1,8 +1,6 @@
 package com.hetanshi.splitwise.user;
 
-import com.hetanshi.splitwise.common.exception.ConflictException;
 import com.hetanshi.splitwise.common.exception.NotFoundException;
-import com.hetanshi.splitwise.user.dto.CreateUserRequest;
 import com.hetanshi.splitwise.user.dto.UserResponse;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,16 +16,6 @@ public class UserService {
         this.userRepository = userRepository;
     }
 
-    @Transactional
-    public UserResponse create(CreateUserRequest request) {
-        String email = normalizeEmail(request.email());
-        if (userRepository.existsByEmailIgnoreCase(email)) {
-            throw new ConflictException("Email is already registered: " + email);
-        }
-        User user = userRepository.save(new User(request.name().trim(), email));
-        return UserResponse.from(user);
-    }
-
     @Transactional(readOnly = true)
     public UserResponse get(Long id) {
         return UserResponse.from(getEntity(id));
@@ -40,6 +28,7 @@ public class UserService {
                 .orElseThrow(() -> new NotFoundException("User " + id + " not found"));
     }
 
+    /** Emails are stored trimmed and lower-case, so "Riya@X.com" and "riya@x.com" are the same user. */
     public static String normalizeEmail(String email) {
         return email.trim().toLowerCase(Locale.ROOT);
     }

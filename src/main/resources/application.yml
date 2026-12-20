@@ -18,3 +18,10 @@ spring:
 
 server:
   port: 8080
+
+app:
+  jwt:
+    # Never hardcode the secret. Set JWT_SECRET (at least 32 characters) outside of development.
+    # If it's empty, a random key is generated at startup (tokens then stop working after a restart).
+    secret: ${JWT_SECRET:}
+    expiration-minutes: ${JWT_EXPIRATION_MINUTES:60}
