@@ -1,12 +1,14 @@
 package com.hetanshi.splitwise.common;
 
 import com.hetanshi.splitwise.common.exception.ApiException;
+import jakarta.persistence.OptimisticLockException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.AuthenticationException;
@@ -72,6 +74,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ErrorResponse> handleAccessDenied(AccessDeniedException ex) {
         return build(HttpStatus.FORBIDDEN, "FORBIDDEN", "You are not allowed to do this");
+    }
+
+    /** Two edits of the same expense at the same moment: the @Version check failed for the second one. */
+    @ExceptionHandler({ObjectOptimisticLockingFailureException.class, OptimisticLockException.class})
+    public ResponseEntity<ErrorResponse> handleOptimisticLock(Exception ex) {
+        return build(HttpStatus.CONFLICT, "CONFLICT", "Expense was modified by someone else, please refresh");
     }
 
     /** A database constraint caught something the service checks missed (e.g. a race on a unique email). */

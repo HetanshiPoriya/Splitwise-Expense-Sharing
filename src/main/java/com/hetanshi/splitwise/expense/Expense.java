@@ -15,6 +15,7 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import org.hibernate.annotations.CreationTimestamp;
 
 import java.math.BigDecimal;
@@ -68,6 +69,13 @@ public class Expense {
     @OneToMany(mappedBy = "expense", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<ExpenseSplit> splits = new ArrayList<>();
 
+    // Optimistic locking: every UPDATE runs "... WHERE id = ? AND version = ?" and adds 1.
+    // If someone else changed the row since we read it, no row matches and JPA throws,
+    // instead of silently overwriting their change.
+    @Version
+    @Column(nullable = false)
+    private Long version;
+
     protected Expense() {
     }
 
@@ -85,6 +93,19 @@ public class Expense {
     /** Keeps both sides of the relationship in sync. */
     public void addSplit(User user, BigDecimal amountOwed) {
         splits.add(new ExpenseSplit(this, user, amountOwed));
+    }
+
+    /** Removes all splits; orphanRemoval deletes their rows. */
+    public void clearSplits() {
+        splits.clear();
+    }
+
+    public void update(User paidBy, String description, BigDecimal amount, SplitType splitType, LocalDate expenseDate) {
+        this.paidBy = paidBy;
+        this.description = description;
+        this.amount = amount.setScale(2, RoundingMode.UNNECESSARY);
+        this.splitType = splitType;
+        this.expenseDate = expenseDate;
     }
 
     public Long getId() {
@@ -125,5 +146,9 @@ public class Expense {
 
     public List<ExpenseSplit> getSplits() {
         return splits;
+    }
+
+    public Long getVersion() {
+        return version;
     }
 }

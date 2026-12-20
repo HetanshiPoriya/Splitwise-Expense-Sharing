@@ -30,5 +30,5 @@ public record CreateExpenseRequest(
         @NotNull LocalDate expenseDate,
 
         @NotEmpty @Valid List<SplitRequest> splits
-) {
+) implements ExpenseDetails {
 }
