@@ -28,7 +28,7 @@ public record UpdateExpenseRequest(
         @NotNull Long paidBy,
         @NotNull SplitType splitType,
         @NotNull LocalDate expenseDate,
-        @NotEmpty @Valid List<SplitRequest> splits,
+        @NotEmpty List<@Valid SplitRequest> splits,
         @NotNull Long version
 ) implements ExpenseDetails {
 }
