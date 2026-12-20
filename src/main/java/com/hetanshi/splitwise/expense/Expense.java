@@ -18,6 +18,7 @@ import jakarta.persistence.Table;
 import org.hibernate.annotations.CreationTimestamp;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -76,7 +77,7 @@ public class Expense {
         this.paidBy = paidBy;
         this.createdBy = createdBy;
         this.description = description;
-        this.amount = amount;
+        this.amount = amount.setScale(2, RoundingMode.UNNECESSARY);   // 4000 -> 4000.00
         this.splitType = splitType;
         this.expenseDate = expenseDate;
     }

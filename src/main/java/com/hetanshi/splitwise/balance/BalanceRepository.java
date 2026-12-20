@@ -24,13 +24,17 @@ public interface BalanceRepository extends Repository<Expense, Long> {
     }
 
     /**
-     * net = (what they paid for the group) - (their shares of the group's expenses),
+     * net = (what they paid for the group's expenses)
+     *     - (their shares of the group's expenses)
+     *     + (settlements they paid to others)
+     *     - (settlements they received)
      * computed in one query with GROUP BY, instead of loading every expense into Java.
      */
     @Query(nativeQuery = true, value = """
             SELECT u.id   AS "userId",
                    u.name AS "name",
-                   COALESCE(paid.total, 0) - COALESCE(owed.total, 0) AS "net"
+                   COALESCE(paid.total, 0) - COALESCE(owed.total, 0)
+                 + COALESCE(sent.total, 0) - COALESCE(recv.total, 0) AS "net"
             FROM group_members gm
             JOIN users u ON u.id = gm.user_id
             LEFT JOIN (SELECT e.paid_by AS uid, SUM(e.amount) AS total
@@ -42,8 +46,45 @@ public interface BalanceRepository extends Repository<Expense, Long> {
                        JOIN expenses e ON e.id = es.expense_id
                        WHERE e.group_id = :groupId
                        GROUP BY es.user_id) owed ON owed.uid = u.id
+            LEFT JOIN (SELECT s.from_user AS uid, SUM(s.amount) AS total
+                       FROM settlements s
+                       WHERE s.group_id = :groupId
+                       GROUP BY s.from_user) sent ON sent.uid = u.id
+            LEFT JOIN (SELECT s.to_user AS uid, SUM(s.amount) AS total
+                       FROM settlements s
+                       WHERE s.group_id = :groupId
+                       GROUP BY s.to_user) recv ON recv.uid = u.id
             WHERE gm.group_id = :groupId
             ORDER BY gm.joined_at, u.id
             """)
     List<NetBalanceRow> findNetBalances(@Param("groupId") Long groupId);
+
+    /** One row per group the user belongs to. */
+    interface GroupNetRow {
+        Long getGroupId();
+
+        String getGroupName();
+
+        BigDecimal getNet();
+    }
+
+    /** The same formula as above, but for one user across all their groups. */
+    @Query(nativeQuery = true, value = """
+            SELECT g.id   AS "groupId",
+                   g.name AS "groupName",
+                   COALESCE((SELECT SUM(e.amount) FROM expenses e
+                             WHERE e.group_id = g.id AND e.paid_by = :userId), 0)
+                 - COALESCE((SELECT SUM(es.amount_owed) FROM expense_splits es
+                             JOIN expenses e ON e.id = es.expense_id
+                             WHERE e.group_id = g.id AND es.user_id = :userId), 0)
+                 + COALESCE((SELECT SUM(s.amount) FROM settlements s
+                             WHERE s.group_id = g.id AND s.from_user = :userId), 0)
+                 - COALESCE((SELECT SUM(s.amount) FROM settlements s
+                             WHERE s.group_id = g.id AND s.to_user = :userId), 0) AS "net"
+            FROM group_members gm
+            JOIN groups g ON g.id = gm.group_id
+            WHERE gm.user_id = :userId
+            ORDER BY g.created_at DESC, g.id DESC
+            """)
+    List<GroupNetRow> findNetBalancesOfUser(@Param("userId") Long userId);
 }
