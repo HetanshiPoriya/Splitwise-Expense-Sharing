@@ -11,8 +11,8 @@ A REST API that lets friends create groups, add shared expenses, and see who owe
 | V1 | Users, groups, members, EQUAL split expenses, net balances, error handling | ✅ Done |
 | V2 | EXACT / PERCENTAGE / SHARES splits (Strategy pattern) + validation | ✅ Done |
 | V3 | Register / login with JWT, group-level authorization | ✅ Done |
-| V4 | Settlements + debt simplification | ⏳ Next |
-| V5 | Edit/delete with optimistic locking, pagination, Swagger, Testcontainers, Docker | |
+| V4 | Settlements + debt simplification | ✅ Done |
+| V5 | Edit/delete with optimistic locking, pagination, Swagger, Testcontainers, Docker | ⏳ Next |
 
 ## Running locally
 
@@ -75,6 +75,10 @@ Authorization: Bearer eyJhbGciOi...
 | POST | `/api/groups/{id}/expenses` | Add an expense (EQUAL, EXACT, PERCENTAGE or SHARES split) | member |
 | GET | `/api/groups/{id}/expenses` | List a group's expenses, newest first | member |
 | GET | `/api/groups/{id}/balances` | Net balance of every member | member |
+| GET | `/api/groups/{id}/simplify` | Fewest payments that settle the group | member |
+| POST | `/api/groups/{id}/settlements` | Record a payment (`fromUser`, `toUser`, `amount`) you made or received | member |
+| GET | `/api/groups/{id}/settlements` | Payment history | member |
+| GET | `/api/users/me/summary` | What I'm owed and owe, in total and per group | logged in |
 
 ### Example: a Goa trip
 
@@ -106,6 +110,17 @@ GET /api/groups/1/balances
 ```
 
 A positive `net` means others owe that person; a negative one means they owe others. The nets of a group always add up to 0.
+
+```json
+GET /api/groups/1/simplify
+[
+  {"fromUserName": "Neel", "toUserName": "You", "amount": 1500.00, ...},
+  {"fromUserName": "Aman", "toUserName": "You", "amount": 700.00, ...},
+  {"fromUserName": "Riya", "toUserName": "You", "amount": 300.00, ...}
+]
+```
+
+Recording those three payments as settlements brings every balance back to 0.
 
 ### Split types
 
@@ -159,4 +174,6 @@ Every error has the same JSON shape:
 - **An expense and its splits are saved in one transaction.** Either both are saved or neither is.
 - **DTOs, not entities, in the API**, so the database model can change without breaking clients.
 - **Stateless JWT authentication.** The server keeps no sessions; each request carries a signed token (HS256) with the user id and an expiry. `JwtAuthFilter` checks it before Spring Security decides whether the request is allowed.
+- **Debt simplification: greedy with two max-heaps.** The biggest debtor pays the biggest creditor, repeatedly. Each payment settles at least one person, so a group of n people needs at most n − 1 payments; it runs in O(n log n). The true minimum is NP-hard (related to subset-sum), so greedy is the practical choice.
+- **Settlements can't overpay.** A payment is refused if it's more than the payer owes or the receiver is owed. The group row is locked (`SELECT ... FOR UPDATE`) while this is checked, so two payments made at the same moment can't both slip through.
 - **Authentication vs authorization.** Authentication (who are you?) happens in the filter chain from the token. Authorization (may you touch this group?) happens in the services with `requireMember`, because it depends on data.
