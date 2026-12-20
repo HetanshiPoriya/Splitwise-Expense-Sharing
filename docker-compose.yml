@@ -1,10 +1,15 @@
-# Optional: a PostgreSQL container for anyone who doesn't have Postgres installed.
-# It listens on 5433 so it doesn't clash with a local Postgres on 5432.
-# To use it:  docker compose up -d   then run the app with
-#   DB_URL=jdbc:postgresql://localhost:5433/splitwise
+# Runs the whole thing: PostgreSQL + the API.
+#   docker compose up --build
+# Then open http://localhost:8080/swagger-ui.html
+#
+# Postgres is also reachable from your machine on port 5433 (so it doesn't clash
+# with a local Postgres on 5432).
+#
+# Set JWT_SECRET (32+ characters) in your shell or a .env file to keep tokens valid
+# across restarts. If it's not set, the app uses a random key.
 services:
   postgres:
-    image: postgres:18
+    image: postgres:18-alpine
     container_name: splitwise-postgres
     environment:
       POSTGRES_DB: splitwise
@@ -14,6 +19,25 @@ services:
       - "5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U splitwise -d splitwise"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build: .
+    container_name: splitwise-app
+    depends_on:
+      postgres:
+        condition: service_healthy   # wait until Postgres accepts connections
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/splitwise
+      DB_USER: splitwise
+      DB_PASSWORD: splitwise
+      JWT_SECRET: ${JWT_SECRET:-}
+    ports:
+      - "8080:8080"
 
 volumes:
   pgdata:
