@@ -1,0 +1,19 @@
+# Optional: a PostgreSQL container for anyone who doesn't have Postgres installed.
+# It listens on 5433 so it doesn't clash with a local Postgres on 5432.
+# To use it:  docker compose up -d   then run the app with
+#   DB_URL=jdbc:postgresql://localhost:5433/splitwise
+services:
+  postgres:
+    image: postgres:18
+    container_name: splitwise-postgres
+    environment:
+      POSTGRES_DB: splitwise
+      POSTGRES_USER: splitwise
+      POSTGRES_PASSWORD: splitwise
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+
+volumes:
+  pgdata:
