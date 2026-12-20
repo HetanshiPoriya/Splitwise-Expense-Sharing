@@ -4,7 +4,8 @@ import com.hetanshi.splitwise.common.exception.BadRequestException;
 import com.hetanshi.splitwise.expense.dto.CreateExpenseRequest;
 import com.hetanshi.splitwise.expense.dto.ExpenseResponse;
 import com.hetanshi.splitwise.expense.dto.SplitRequest;
-import com.hetanshi.splitwise.expense.split.EqualSplitter;
+import com.hetanshi.splitwise.expense.split.SplitCalculator;
+import com.hetanshi.splitwise.expense.split.SplitInput;
 import com.hetanshi.splitwise.expense.split.SplitResult;
 import com.hetanshi.splitwise.group.Group;
 import com.hetanshi.splitwise.group.GroupMemberRepository;
@@ -29,18 +30,18 @@ public class ExpenseService {
     private final GroupService groupService;
     private final GroupMemberRepository memberRepository;
     private final UserRepository userRepository;
-    private final EqualSplitter equalSplitter;
+    private final SplitCalculator splitCalculator;
 
     public ExpenseService(ExpenseRepository expenseRepository,
                           GroupService groupService,
                           GroupMemberRepository memberRepository,
                           UserRepository userRepository,
-                          EqualSplitter equalSplitter) {
+                          SplitCalculator splitCalculator) {
         this.expenseRepository = expenseRepository;
         this.groupService = groupService;
         this.memberRepository = memberRepository;
         this.userRepository = userRepository;
-        this.equalSplitter = equalSplitter;
+        this.splitCalculator = splitCalculator;
     }
 
     /**
@@ -52,14 +53,13 @@ public class ExpenseService {
         Group group = groupService.getEntity(groupId);
         groupService.requireMember(groupId, request.createdBy());
 
-        if (request.splitType() != SplitType.EQUAL) {
-            throw new BadRequestException("Split type " + request.splitType() + " is not supported yet; use EQUAL");
-        }
-
         List<Long> splitUserIds = request.splits().stream().map(SplitRequest::userId).toList();
         requireAllMembers(groupId, request.paidBy(), splitUserIds);
 
-        List<SplitResult> shares = equalSplitter.split(request.amount(), splitUserIds);
+        List<SplitInput> inputs = request.splits().stream()
+                .map(s -> new SplitInput(s.userId(), s.value()))
+                .toList();
+        List<SplitResult> shares = splitCalculator.calculate(request.splitType(), request.amount(), inputs);
 
         // Load every user involved with one query.
         Set<Long> userIds = new HashSet<>(splitUserIds);
