@@ -20,8 +20,9 @@ public class BalanceService {
     }
 
     @Transactional(readOnly = true)
-    public List<MemberBalance> getBalances(Long groupId) {
+    public List<MemberBalance> getBalances(Long groupId, Long currentUserId) {
         groupService.getEntity(groupId);   // 404 if the group doesn't exist
+        groupService.requireMember(groupId, currentUserId);
         return balanceRepository.findNetBalances(groupId).stream()
                 .map(row -> new MemberBalance(row.getUserId(), row.getName(),
                         row.getNet().setScale(2, RoundingMode.UNNECESSARY)))

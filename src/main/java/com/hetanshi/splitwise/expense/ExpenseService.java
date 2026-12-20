@@ -49,9 +49,9 @@ public class ExpenseService {
      * either everything is saved, or (if anything fails) nothing is.
      */
     @Transactional
-    public ExpenseResponse addExpense(Long groupId, CreateExpenseRequest request) {
+    public ExpenseResponse addExpense(Long groupId, CreateExpenseRequest request, Long currentUserId) {
         Group group = groupService.getEntity(groupId);
-        groupService.requireMember(groupId, request.createdBy());
+        groupService.requireMember(groupId, currentUserId);
 
         List<Long> splitUserIds = request.splits().stream().map(SplitRequest::userId).toList();
         requireAllMembers(groupId, request.paidBy(), splitUserIds);
@@ -64,14 +64,14 @@ public class ExpenseService {
         // Load every user involved with one query.
         Set<Long> userIds = new HashSet<>(splitUserIds);
         userIds.add(request.paidBy());
-        userIds.add(request.createdBy());
+        userIds.add(currentUserId);
         Map<Long, User> users = userRepository.findAllById(userIds).stream()
                 .collect(Collectors.toMap(User::getId, Function.identity()));
 
         Expense expense = new Expense(
                 group,
                 users.get(request.paidBy()),
-                users.get(request.createdBy()),
+                users.get(currentUserId),
                 request.description().trim(),
                 request.amount(),
                 request.splitType(),
@@ -82,8 +82,9 @@ public class ExpenseService {
     }
 
     @Transactional(readOnly = true)
-    public List<ExpenseResponse> listForGroup(Long groupId) {
+    public List<ExpenseResponse> listForGroup(Long groupId, Long currentUserId) {
         groupService.getEntity(groupId);   // 404 if the group doesn't exist
+        groupService.requireMember(groupId, currentUserId);
         return expenseRepository.findByGroupIdOrderByExpenseDateDescIdDesc(groupId).stream()
                 .map(ExpenseResponse::from)
                 .toList();

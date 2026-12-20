@@ -1,6 +1,8 @@
 package com.hetanshi.splitwise.balance;
 
 import com.hetanshi.splitwise.balance.dto.MemberBalance;
+import com.hetanshi.splitwise.security.CurrentUser;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
@@ -17,7 +19,7 @@ public class BalanceController {
     }
 
     @GetMapping("/api/groups/{groupId}/balances")
-    public List<MemberBalance> balances(@PathVariable Long groupId) {
-        return balanceService.getBalances(groupId);
+    public List<MemberBalance> balances(@PathVariable Long groupId, @AuthenticationPrincipal CurrentUser me) {
+        return balanceService.getBalances(groupId, me.id());
     }
 }

@@ -14,7 +14,8 @@ import java.time.LocalDate;
 import java.util.List;
 
 /**
- * createdBy is temporary: once login exists, it comes from the token.
+ * paidBy can be anyone in the group (you can record that Riya paid).
+ * Who created the expense is always the logged-in user, taken from the token.
  */
 public record CreateExpenseRequest(
         @NotBlank @Size(max = 255) String description,
@@ -25,7 +26,6 @@ public record CreateExpenseRequest(
         BigDecimal amount,
 
         @NotNull Long paidBy,
-        @NotNull Long createdBy,
         @NotNull SplitType splitType,
         @NotNull LocalDate expenseDate,
 

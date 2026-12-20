@@ -10,8 +10,8 @@ A REST API that lets friends create groups, add shared expenses, and see who owe
 |---|---|---|
 | V1 | Users, groups, members, EQUAL split expenses, net balances, error handling | ✅ Done |
 | V2 | EXACT / PERCENTAGE / SHARES splits (Strategy pattern) + validation | ✅ Done |
-| V3 | Register / login with JWT, group-level authorization | ⏳ Next |
-| V4 | Settlements + debt simplification | |
+| V3 | Register / login with JWT, group-level authorization | ✅ Done |
+| V4 | Settlements + debt simplification | ⏳ Next |
 | V5 | Edit/delete with optimistic locking, pagination, Swagger, Testcontainers, Docker | |
 
 ## Running locally
@@ -37,32 +37,56 @@ A REST API that lets friends create groups, add shared expenses, and see who owe
    ./mvnw test
    ```
 
-Database settings can be overridden with the `DB_URL`, `DB_USER` and `DB_PASSWORD` environment variables.
+Settings can be overridden with environment variables: `DB_URL`, `DB_USER`, `DB_PASSWORD`,
+`JWT_SECRET` (at least 32 characters; if unset, a random key is used and tokens stop working after a restart)
+and `JWT_EXPIRATION_MINUTES` (default 60).
 
-## API (V1)
+## Authentication
 
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/api/users` | Create a user (temporary, until registration exists) |
-| GET | `/api/users/{id}` | Get a user |
-| POST | `/api/groups` | Create a group; the creator becomes its first member |
-| GET | `/api/groups/{id}` | Group details and members |
-| POST | `/api/groups/{id}/members` | Add a member by email |
-| POST | `/api/groups/{id}/expenses` | Add an expense (EQUAL, EXACT, PERCENTAGE or SHARES split) |
-| GET | `/api/groups/{id}/expenses` | List a group's expenses, newest first |
-| GET | `/api/groups/{id}/balances` | Net balance of every member |
+Register or log in to get a token, then send it on every other request:
+
+```http
+POST /api/auth/register
+{ "name": "Riya", "email": "riya@example.com", "password": "password123" }
+
+→ 201 { "token": "eyJhbGciOi...", "tokenType": "Bearer", "expiresInSeconds": 3600, "user": {...} }
+
+GET /api/groups
+Authorization: Bearer eyJhbGciOi...
+```
+
+- Passwords are stored only as BCrypt hashes.
+- Who you are always comes from the token, never from the request body.
+- Only members of a group can see it or change anything in it (otherwise **403**).
+- No token, or an invalid or expired one, gives **401**.
+
+## API
+
+| Method | Endpoint | Description | Who |
+|---|---|---|---|
+| POST | `/api/auth/register` | Create an account, returns a token | anyone |
+| POST | `/api/auth/login` | Log in, returns a token | anyone |
+| GET | `/api/users/me` | My profile | logged in |
+| POST | `/api/groups` | Create a group; I become its first member | logged in |
+| GET | `/api/groups` | My groups | logged in |
+| GET | `/api/groups/{id}` | Group details and members | member |
+| POST | `/api/groups/{id}/members` | Add a member by email | member |
+| DELETE | `/api/groups/{id}/members/{userId}` | Remove a member (yourself, or anyone if you created the group); their balance must be 0 | member |
+| POST | `/api/groups/{id}/expenses` | Add an expense (EQUAL, EXACT, PERCENTAGE or SHARES split) | member |
+| GET | `/api/groups/{id}/expenses` | List a group's expenses, newest first | member |
+| GET | `/api/groups/{id}/balances` | Net balance of every member | member |
 
 ### Example: a Goa trip
 
 ```http
 POST /api/groups/1/expenses
+Authorization: Bearer <token>
 Content-Type: application/json
 
 {
   "description": "Hotel",
   "amount": 4000,
   "paidBy": 1,
-  "createdBy": 1,
   "splitType": "EQUAL",
   "expenseDate": "2026-12-20",
   "splits": [ {"userId": 1}, {"userId": 2}, {"userId": 3}, {"userId": 4} ]
@@ -96,7 +120,7 @@ Each entry in `splits` has a `userId` and, except for EQUAL, a `value`:
 
 ```json
 {
-  "description": "Dinner", "amount": 1200, "paidBy": 2, "createdBy": 2,
+  "description": "Dinner", "amount": 1200, "paidBy": 2,
   "splitType": "PERCENTAGE", "expenseDate": "2026-12-20",
   "splits": [ {"userId": 1, "value": 50}, {"userId": 2, "value": 30}, {"userId": 3, "value": 20} ]
 }
@@ -120,16 +144,19 @@ Every error has the same JSON shape:
 | Status | When |
 |---|---|
 | 400 | Invalid fields (`fieldErrors` lists each one), malformed JSON, invalid split |
-| 403 | The user is not a member of the group |
+| 401 | No token, an invalid or expired token, or a wrong email or password at login |
+| 403 | You are not a member of the group, or not allowed to remove that member |
 | 404 | User or group not found |
-| 409 | Email already registered, or user already a member |
+| 409 | Email already registered, user already a member, or removing a member whose balance is not 0 |
 
 ## Design notes
 
-- **Package by feature** (`user/`, `group/`, `expense/`, `balance/`) instead of by layer, so each feature's code lives together.
+- **Package by feature** (`auth/`, `user/`, `group/`, `expense/`, `balance/`, `security/`) instead of by layer, so each feature's code lives together.
 - **Money is `BigDecimal`**, never `double`. Splits are worked out in whole paise and leftover paise are handed out one at a time (the largest-remainder method), so the shares always add up to the exact total (₹100 / 3 = 33.34 + 33.33 + 33.33).
 - **Strategy pattern for split types.** Each split type is one class implementing `SplitStrategy`; `SplitCalculator` receives all of them from Spring. Adding a new split type means adding one class and changing nothing else (Open/Closed Principle).
 - **Balances are calculated, not stored.** One SQL query with `GROUP BY` computes every member's net from expenses and splits, so balances can never drift out of sync.
 - **Flyway owns the schema.** Hibernate runs with `ddl-auto: validate` and only checks that the entities match the tables.
 - **An expense and its splits are saved in one transaction.** Either both are saved or neither is.
 - **DTOs, not entities, in the API**, so the database model can change without breaking clients.
+- **Stateless JWT authentication.** The server keeps no sessions; each request carries a signed token (HS256) with the user id and an expiry. `JwtAuthFilter` checks it before Spring Security decides whether the request is allowed.
+- **Authentication vs authorization.** Authentication (who are you?) happens in the filter chain from the token. Authorization (may you touch this group?) happens in the services with `requireMember`, because it depends on data.
