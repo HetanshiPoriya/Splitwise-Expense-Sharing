@@ -9,8 +9,8 @@ A REST API that lets friends create groups, add shared expenses, and see who owe
 | Version | What it adds | Status |
 |---|---|---|
 | V1 | Users, groups, members, EQUAL split expenses, net balances, error handling | ✅ Done |
-| V2 | EXACT / PERCENTAGE / SHARES splits (Strategy pattern) + validation | ⏳ Next |
-| V3 | Register / login with JWT, group-level authorization | |
+| V2 | EXACT / PERCENTAGE / SHARES splits (Strategy pattern) + validation | ✅ Done |
+| V3 | Register / login with JWT, group-level authorization | ⏳ Next |
 | V4 | Settlements + debt simplification | |
 | V5 | Edit/delete with optimistic locking, pagination, Swagger, Testcontainers, Docker | |
 
@@ -48,7 +48,7 @@ Database settings can be overridden with the `DB_URL`, `DB_USER` and `DB_PASSWOR
 | POST | `/api/groups` | Create a group; the creator becomes its first member |
 | GET | `/api/groups/{id}` | Group details and members |
 | POST | `/api/groups/{id}/members` | Add a member by email |
-| POST | `/api/groups/{id}/expenses` | Add an expense (EQUAL split) |
+| POST | `/api/groups/{id}/expenses` | Add an expense (EQUAL, EXACT, PERCENTAGE or SHARES split) |
 | GET | `/api/groups/{id}/expenses` | List a group's expenses, newest first |
 | GET | `/api/groups/{id}/balances` | Net balance of every member |
 
@@ -83,6 +83,27 @@ GET /api/groups/1/balances
 
 A positive `net` means others owe that person; a negative one means they owe others. The nets of a group always add up to 0.
 
+### Split types
+
+Each entry in `splits` has a `userId` and, except for EQUAL, a `value`:
+
+| `splitType` | `value` means | Rule | ₹1200 example |
+|---|---|---|---|
+| `EQUAL` | not used | at least 1 person | 400 / 400 / 400 |
+| `EXACT` | amount in ₹ | amounts must add up to the total | 500 / 400 / 300 |
+| `PERCENTAGE` | percent | percentages must add up to 100 | 50% / 30% / 20% → 600 / 360 / 240 |
+| `SHARES` | number of shares | each must be more than 0 | 2 : 1 : 1 → 600 / 300 / 300 |
+
+```json
+{
+  "description": "Dinner", "amount": 1200, "paidBy": 2, "createdBy": 2,
+  "splitType": "PERCENTAGE", "expenseDate": "2026-12-20",
+  "splits": [ {"userId": 1, "value": 50}, {"userId": 2, "value": 30}, {"userId": 3, "value": 20} ]
+}
+```
+
+Whatever the type, the shares always add up to exactly the expense amount, to the paisa.
+
 ### Errors
 
 Every error has the same JSON shape:
@@ -106,7 +127,8 @@ Every error has the same JSON shape:
 ## Design notes
 
 - **Package by feature** (`user/`, `group/`, `expense/`, `balance/`) instead of by layer, so each feature's code lives together.
-- **Money is `BigDecimal`**, never `double`. An equal split gives leftover paise to the first people, so the shares always add up to the exact total (₹100 / 3 = 33.34 + 33.33 + 33.33).
+- **Money is `BigDecimal`**, never `double`. Splits are worked out in whole paise and leftover paise are handed out one at a time (the largest-remainder method), so the shares always add up to the exact total (₹100 / 3 = 33.34 + 33.33 + 33.33).
+- **Strategy pattern for split types.** Each split type is one class implementing `SplitStrategy`; `SplitCalculator` receives all of them from Spring. Adding a new split type means adding one class and changing nothing else (Open/Closed Principle).
 - **Balances are calculated, not stored.** One SQL query with `GROUP BY` computes every member's net from expenses and splits, so balances can never drift out of sync.
 - **Flyway owns the schema.** Hibernate runs with `ddl-auto: validate` and only checks that the entities match the tables.
 - **An expense and its splits are saved in one transaction.** Either both are saved or neither is.
