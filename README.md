@@ -1,179 +1,189 @@
 # Splitwise-Style Expense Sharing API
 
-A REST API that lets friends create groups, add shared expenses, and see who owes whom.
+A REST API that lets friends create groups, add shared expenses, see who owes whom, and settle up with the fewest payments.
 
-**Stack:** Java 21 · Spring Boot 4 · Spring Data JPA · PostgreSQL · Flyway
+**Stack:** Java 21 · Spring Boot 4 · Spring Security + JWT · Spring Data JPA · PostgreSQL · Flyway · Testcontainers · Docker
 
-## Status
+## Features
 
-| Version | What it adds | Status |
-|---|---|---|
-| V1 | Users, groups, members, EQUAL split expenses, net balances, error handling | ✅ Done |
-| V2 | EXACT / PERCENTAGE / SHARES splits (Strategy pattern) + validation | ✅ Done |
-| V3 | Register / login with JWT, group-level authorization | ✅ Done |
-| V4 | Settlements + debt simplification | ✅ Done |
-| V5 | Edit/delete with optimistic locking, pagination, Swagger, Testcontainers, Docker | ⏳ Next |
+- Register and log in; stateless JWT authentication, passwords stored as BCrypt hashes
+- Groups: create, list mine, add members by email, remove members (only when their balance is 0)
+- Expenses with four split types: **EQUAL, EXACT, PERCENTAGE, SHARES**, accurate to the paisa
+- Edit and delete expenses (only whoever added or paid it), protected by optimistic locking
+- Group balances: everyone's net position, always adding up to 0
+- **Debt simplification:** the fewest practical payments that settle a group
+- Settlements: record payments; they can't overpay
+- My summary: what I'm owed and what I owe, across all my groups
+- Paginated expense lists, Swagger UI, consistent JSON errors
 
-## Running locally
+## Quick start (Docker)
 
-**Requirements:** Java 21 or newer and PostgreSQL. Maven is not needed, because the project includes the Maven Wrapper (`mvnw`).
+```bash
+docker compose up --build
+```
 
-1. Create the database (once), in `psql` as the `postgres` user:
+Open **http://localhost:8080/swagger-ui.html**, call `POST /api/auth/register`, copy the `token`, click **Authorize** and paste it. Every endpoint can then be tried from the browser.
+
+## Running without Docker
+
+**Requirements:** Java 21+ and PostgreSQL. Maven isn't needed; the project includes the Maven Wrapper.
+
+1. Create the database once, in `psql` as the `postgres` user:
    ```sql
    CREATE USER splitwise WITH PASSWORD 'splitwise';
    CREATE DATABASE splitwise OWNER splitwise;
    ```
-   Or, with Docker: `docker compose up -d` starts Postgres on port **5433**. Then set
-   `DB_URL=jdbc:postgresql://localhost:5433/splitwise` before running the app.
-
-2. Run the app:
+2. Run the app (Flyway creates the tables on startup):
    ```bash
-   ./mvnw spring-boot:run        # Windows: mvnw.cmd spring-boot:run
+   ./mvnw spring-boot:run          # Windows: mvnw.cmd spring-boot:run
    ```
-   Flyway creates the tables on startup. The API runs on `http://localhost:8080`.
-
 3. Run the tests:
    ```bash
-   ./mvnw test
+   ./mvnw test      # unit tests, no Docker needed
+   ./mvnw verify    # unit + integration tests (needs Docker for Testcontainers)
    ```
 
-Settings can be overridden with environment variables: `DB_URL`, `DB_USER`, `DB_PASSWORD`,
-`JWT_SECRET` (at least 32 characters; if unset, a random key is used and tokens stop working after a restart)
-and `JWT_EXPIRATION_MINUTES` (default 60).
+| Environment variable | Default | Meaning |
+|---|---|---|
+| `DB_URL` | `jdbc:postgresql://localhost:5432/splitwise` | JDBC URL |
+| `DB_USER` / `DB_PASSWORD` | `splitwise` / `splitwise` | Database login |
+| `JWT_SECRET` | *(random per start)* | HMAC key, at least 32 characters. Set it so tokens survive restarts |
+| `JWT_EXPIRATION_MINUTES` | `60` | Token lifetime |
 
-## Authentication
+## Architecture
 
-Register or log in to get a token, then send it on every other request:
-
-```http
-POST /api/auth/register
-{ "name": "Riya", "email": "riya@example.com", "password": "password123" }
-
-→ 201 { "token": "eyJhbGciOi...", "tokenType": "Bearer", "expiresInSeconds": 3600, "user": {...} }
-
-GET /api/groups
-Authorization: Bearer eyJhbGciOi...
+```mermaid
+flowchart TD
+    C[Client: Swagger UI / Postman / frontend] -->|JSON + Authorization: Bearer JWT| F
+    subgraph App[Spring Boot application]
+        F[JwtAuthFilter: token to SecurityContext] --> CT
+        CT[Controllers: HTTP, @Valid DTOs] --> S
+        S[Services: business rules, @Transactional, membership checks] --> R
+        S --> SC[SplitCalculator + 4 SplitStrategy classes]
+        S --> DS[DebtSimplifier: two heaps]
+        R[Repositories: Spring Data JPA + native balance SQL]
+        EH[GlobalExceptionHandler: every error as the same JSON]
+    end
+    R --> DB[(PostgreSQL, schema by Flyway)]
 ```
 
-- Passwords are stored only as BCrypt hashes.
-- Who you are always comes from the token, never from the request body.
-- Only members of a group can see it or change anything in it (otherwise **403**).
-- No token, or an invalid or expired one, gives **401**.
+| Layer | Does | Doesn't |
+|---|---|---|
+| Controller | Receives HTTP, validates the DTO, calls a service | Contain business logic |
+| Service | Business rules, calculations, transactions, permission checks | Know about HTTP |
+| Repository | Reads and writes the database | Contain logic |
+| Entity | Maps Java objects to tables | Get returned from the API (DTOs are) |
+
+The code is **packaged by feature** (`auth`, `user`, `group`, `expense`, `balance`, `settlement`, `security`, `config`, `common`), so everything about one feature lives together.
+
+### Database
+
+```
+users ──< group_members >── groups
+  │                            │
+  ├── paid_by / created_by ──< expenses ──< expense_splits >── users
+  │                            │
+  └── from_user / to_user ──< settlements
+```
+
+Four Flyway migrations build the schema: users and groups (V1), expenses and splits (V2), password hashes (V3), settlements (V4).
 
 ## API
+
+All endpoints except register and login need `Authorization: Bearer <token>`.
 
 | Method | Endpoint | Description | Who |
 |---|---|---|---|
 | POST | `/api/auth/register` | Create an account, returns a token | anyone |
 | POST | `/api/auth/login` | Log in, returns a token | anyone |
 | GET | `/api/users/me` | My profile | logged in |
+| GET | `/api/users/me/summary` | What I'm owed and owe, in total and per group | logged in |
 | POST | `/api/groups` | Create a group; I become its first member | logged in |
 | GET | `/api/groups` | My groups | logged in |
 | GET | `/api/groups/{id}` | Group details and members | member |
 | POST | `/api/groups/{id}/members` | Add a member by email | member |
-| DELETE | `/api/groups/{id}/members/{userId}` | Remove a member (yourself, or anyone if you created the group); their balance must be 0 | member |
-| POST | `/api/groups/{id}/expenses` | Add an expense (EQUAL, EXACT, PERCENTAGE or SHARES split) | member |
-| GET | `/api/groups/{id}/expenses` | List a group's expenses, newest first | member |
+| DELETE | `/api/groups/{id}/members/{userId}` | Leave, or (creator) remove a member; their balance must be 0 | member |
+| POST | `/api/groups/{id}/expenses` | Add an expense | member |
+| GET | `/api/groups/{id}/expenses?page=0&size=20` | Expenses, newest first, paginated (max size 100) | member |
+| GET | `/api/expenses/{id}` | One expense | member |
+| PUT | `/api/expenses/{id}` | Edit an expense (send the `version` you read) | who added or paid it |
+| DELETE | `/api/expenses/{id}` | Delete an expense | who added or paid it |
 | GET | `/api/groups/{id}/balances` | Net balance of every member | member |
 | GET | `/api/groups/{id}/simplify` | Fewest payments that settle the group | member |
-| POST | `/api/groups/{id}/settlements` | Record a payment (`fromUser`, `toUser`, `amount`) you made or received | member |
+| POST | `/api/groups/{id}/settlements` | Record a payment you made or received | member |
 | GET | `/api/groups/{id}/settlements` | Payment history | member |
-| GET | `/api/users/me/summary` | What I'm owed and owe, in total and per group | logged in |
 
 ### Example: a Goa trip
+
+Four friends. Hotel ₹4000 paid by You, Dinner ₹1200 by Riya, Cab ₹800 by Aman, all split equally:
 
 ```http
 POST /api/groups/1/expenses
 Authorization: Bearer <token>
-Content-Type: application/json
 
 {
-  "description": "Hotel",
-  "amount": 4000,
-  "paidBy": 1,
-  "splitType": "EQUAL",
-  "expenseDate": "2026-12-20",
+  "description": "Hotel", "amount": 4000, "paidBy": 1,
+  "splitType": "EQUAL", "expenseDate": "2026-12-20",
   "splits": [ {"userId": 1}, {"userId": 2}, {"userId": 3}, {"userId": 4} ]
 }
 ```
 
-After Hotel ₹4000 (paid by You), Dinner ₹1200 (Riya) and Cab ₹800 (Aman), all split equally:
-
 ```json
 GET /api/groups/1/balances
-[
-  {"userId": 1, "name": "You",  "net":  2500.00},
-  {"userId": 2, "name": "Riya", "net":  -300.00},
-  {"userId": 3, "name": "Aman", "net":  -700.00},
-  {"userId": 4, "name": "Neel", "net": -1500.00}
-]
-```
+[ {"name": "You",  "net":  2500.00},
+  {"name": "Riya", "net":  -300.00},
+  {"name": "Aman", "net":  -700.00},
+  {"name": "Neel", "net": -1500.00} ]
 
-A positive `net` means others owe that person; a negative one means they owe others. The nets of a group always add up to 0.
-
-```json
 GET /api/groups/1/simplify
-[
-  {"fromUserName": "Neel", "toUserName": "You", "amount": 1500.00, ...},
-  {"fromUserName": "Aman", "toUserName": "You", "amount": 700.00, ...},
-  {"fromUserName": "Riya", "toUserName": "You", "amount": 300.00, ...}
-]
+[ {"fromUserName": "Neel", "toUserName": "You", "amount": 1500.00},
+  {"fromUserName": "Aman", "toUserName": "You", "amount":  700.00},
+  {"fromUserName": "Riya", "toUserName": "You", "amount":  300.00} ]
 ```
 
-Recording those three payments as settlements brings every balance back to 0.
+Recording those three payments with `POST /settlements` brings every balance to 0.
 
 ### Split types
-
-Each entry in `splits` has a `userId` and, except for EQUAL, a `value`:
 
 | `splitType` | `value` means | Rule | ₹1200 example |
 |---|---|---|---|
 | `EQUAL` | not used | at least 1 person | 400 / 400 / 400 |
-| `EXACT` | amount in ₹ | amounts must add up to the total | 500 / 400 / 300 |
-| `PERCENTAGE` | percent | percentages must add up to 100 | 50% / 30% / 20% → 600 / 360 / 240 |
-| `SHARES` | number of shares | each must be more than 0 | 2 : 1 : 1 → 600 / 300 / 300 |
-
-```json
-{
-  "description": "Dinner", "amount": 1200, "paidBy": 2,
-  "splitType": "PERCENTAGE", "expenseDate": "2026-12-20",
-  "splits": [ {"userId": 1, "value": 50}, {"userId": 2, "value": 30}, {"userId": 3, "value": 20} ]
-}
-```
-
-Whatever the type, the shares always add up to exactly the expense amount, to the paisa.
+| `EXACT` | amount in ₹ | must add up to the total | 500 / 400 / 300 |
+| `PERCENTAGE` | percent | must add up to 100 | 50 / 30 / 20 % → 600 / 360 / 240 |
+| `SHARES` | number of shares | each more than 0 | 2 : 1 : 1 → 600 / 300 / 300 |
 
 ### Errors
 
-Every error has the same JSON shape:
+Every error has the same shape:
 
 ```json
-{
-  "timestamp": "2026-12-20T15:30:00Z",
-  "status": 400,
-  "error": "INVALID_SPLIT",
-  "message": "The same person appears more than once in the split"
-}
+{ "timestamp": "2026-12-20T15:30:00Z", "status": 400, "error": "INVALID_SPLIT",
+  "message": "Percentages must add up to 100 (got 90)" }
 ```
 
 | Status | When |
 |---|---|
-| 400 | Invalid fields (`fieldErrors` lists each one), malformed JSON, invalid split |
-| 401 | No token, an invalid or expired token, or a wrong email or password at login |
-| 403 | You are not a member of the group, or not allowed to remove that member |
-| 404 | User or group not found |
-| 409 | Email already registered, user already a member, or removing a member whose balance is not 0 |
+| 400 | Invalid fields (`fieldErrors` lists each), malformed JSON, invalid split, bad payment |
+| 401 | No token, invalid or expired token, wrong email or password |
+| 403 | Not a member of the group, or not allowed to change that expense or member |
+| 404 | User, group or expense not found |
+| 409 | Email taken, already a member, removing someone with a balance, or an expense edited by someone else |
 
-## Design notes
+## Design decisions
 
-- **Package by feature** (`auth/`, `user/`, `group/`, `expense/`, `balance/`, `security/`) instead of by layer, so each feature's code lives together.
-- **Money is `BigDecimal`**, never `double`. Splits are worked out in whole paise and leftover paise are handed out one at a time (the largest-remainder method), so the shares always add up to the exact total (₹100 / 3 = 33.34 + 33.33 + 33.33).
-- **Strategy pattern for split types.** Each split type is one class implementing `SplitStrategy`; `SplitCalculator` receives all of them from Spring. Adding a new split type means adding one class and changing nothing else (Open/Closed Principle).
-- **Balances are calculated, not stored.** One SQL query with `GROUP BY` computes every member's net from expenses and splits, so balances can never drift out of sync.
-- **Flyway owns the schema.** Hibernate runs with `ddl-auto: validate` and only checks that the entities match the tables.
-- **An expense and its splits are saved in one transaction.** Either both are saved or neither is.
-- **DTOs, not entities, in the API**, so the database model can change without breaking clients.
-- **Stateless JWT authentication.** The server keeps no sessions; each request carries a signed token (HS256) with the user id and an expiry. `JwtAuthFilter` checks it before Spring Security decides whether the request is allowed.
-- **Debt simplification: greedy with two max-heaps.** The biggest debtor pays the biggest creditor, repeatedly. Each payment settles at least one person, so a group of n people needs at most n − 1 payments; it runs in O(n log n). The true minimum is NP-hard (related to subset-sum), so greedy is the practical choice.
-- **Settlements can't overpay.** A payment is refused if it's more than the payer owes or the receiver is owed. The group row is locked (`SELECT ... FOR UPDATE`) while this is checked, so two payments made at the same moment can't both slip through.
-- **Authentication vs authorization.** Authentication (who are you?) happens in the filter chain from the token. Authorization (may you touch this group?) happens in the services with `requireMember`, because it depends on data.
+- **Money is `BigDecimal`, never `double`** (`0.1 + 0.2` isn't `0.3` in floating point). Splits are worked out in whole paise; leftover paise are handed out one at a time (largest remainder), so the shares always add up to exactly the total: ₹100 / 3 = 33.34 + 33.33 + 33.33.
+- **Strategy pattern for split types.** Each type is one `SplitStrategy` class; Spring hands all of them to `SplitCalculator`. A new split type is one new class and nothing else changes (Open/Closed Principle).
+- **Balances are calculated, not stored.** One SQL query with `GROUP BY` works out every net from expenses, splits and settlements, so editing or deleting an expense can never leave balances out of sync. A cache could be added if groups became huge.
+- **Debt simplification is greedy, with two max-heaps.** The biggest debtor pays the biggest creditor, repeatedly. Each payment fully settles at least one person, so there are at most n − 1 payments, in O(n log n). The true minimum is NP-hard (related to subset-sum), so greedy is the practical choice.
+- **Optimistic locking on expenses.** `@Version` turns every update into `... WHERE version = ?`. A stale or simultaneous edit gets 409 instead of silently overwriting someone else's change.
+- **A pessimistic lock for settlements.** Checking "not more than owed" and saving the payment happen while the group row is locked (`SELECT ... FOR UPDATE`), so two payments at the same moment can't both slip through.
+- **Stateless JWT.** No server sessions; each request carries a signed token with the user id and expiry. Authentication (who are you) happens in the filter chain; authorization (may you touch this group) happens in the services, because it depends on data.
+- **Flyway owns the schema.** Hibernate only validates (`ddl-auto: validate`), so every schema change is a reviewed, versioned SQL file.
+- **DTOs, not entities, in the API**, so the database model can change without breaking clients, and nothing like a password hash can leak.
+- **Pagination in two steps.** First a page of ids with `LIMIT`, then those expenses with their splits. Fetching a collection in a paged query would make Hibernate page in memory.
+- **Testcontainers instead of H2.** Integration tests run against real PostgreSQL, because the balance query is native SQL and the locking relies on Postgres behaviour.
+
+## Tests
+
+- **47 unit tests:** every split strategy, rounding edge cases, randomized property tests (2,000 random splits always add up; 3,000 random groups always settle to exactly 0 with at most n − 1 payments), JWT creation, expiry and tampering.
+- **11 integration tests** (Testcontainers + PostgreSQL 18): the full flow from registering to everyone being settled, all split types together, 401/403 rules, and two simultaneous edits where exactly one wins and the other gets 409.
