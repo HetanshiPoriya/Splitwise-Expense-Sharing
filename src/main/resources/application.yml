@@ -1,11 +1,14 @@
 spring:
   application:
     name: splitwise
+  config:
+    # Secrets live in .env (not in git). Real environment variables override it.
+    import: optional:file:.env[.properties]
 
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/splitwise}
     username: ${DB_USER:splitwise}
-    password: ${DB_PASSWORD:splitwise}
+    password: ${DB_PASSWORD:}   # no default on purpose: set it in .env
 
   jpa:
     hibernate:

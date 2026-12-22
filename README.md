@@ -16,6 +16,24 @@ A REST API that lets friends create groups, add shared expenses, see who owes wh
 - My summary: what I'm owed and what I owe, across all my groups
 - Paginated expense lists, Swagger UI, consistent JSON errors
 
+## Configuration (`.env`)
+
+Passwords and secrets are never stored in this repository. They live in a `.env` file, which git ignores:
+
+```bash
+cp .env.example .env            # Windows: copy .env.example .env
+```
+
+Then open `.env` and set your own `DB_PASSWORD` and `JWT_SECRET`. The app and Docker Compose both read this file; real environment variables override it.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DB_URL` | `jdbc:postgresql://localhost:5432/splitwise` | JDBC URL |
+| `DB_USER` | `splitwise` | Database user |
+| `DB_PASSWORD` | *(none, required)* | Database password |
+| `JWT_SECRET` | *(random per start)* | HMAC key, at least 32 characters. Set it so tokens survive restarts |
+| `JWT_EXPIRATION_MINUTES` | `60` | Token lifetime |
+
 ## Quick start (Docker)
 
 ```bash
@@ -28,9 +46,9 @@ Open **http://localhost:8080/swagger-ui.html**, call `POST /api/auth/register`, 
 
 **Requirements:** Java 21+ and PostgreSQL. Maven isn't needed; the project includes the Maven Wrapper.
 
-1. Create the database once, in `psql` as the `postgres` user:
+1. Create the database once, in `psql` as the `postgres` user, with the same password you put in `.env`:
    ```sql
-   CREATE USER splitwise WITH PASSWORD 'splitwise';
+   CREATE USER splitwise WITH PASSWORD '<your DB_PASSWORD>';
    CREATE DATABASE splitwise OWNER splitwise;
    ```
 2. Run the app (Flyway creates the tables on startup):
@@ -42,13 +60,6 @@ Open **http://localhost:8080/swagger-ui.html**, call `POST /api/auth/register`, 
    ./mvnw test      # unit tests, no Docker needed
    ./mvnw verify    # unit + integration tests (needs Docker for Testcontainers)
    ```
-
-| Environment variable | Default | Meaning |
-|---|---|---|
-| `DB_URL` | `jdbc:postgresql://localhost:5432/splitwise` | JDBC URL |
-| `DB_USER` / `DB_PASSWORD` | `splitwise` / `splitwise` | Database login |
-| `JWT_SECRET` | *(random per start)* | HMAC key, at least 32 characters. Set it so tokens survive restarts |
-| `JWT_EXPIRATION_MINUTES` | `60` | Token lifetime |
 
 ## Architecture
 

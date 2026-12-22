@@ -5,22 +5,22 @@
 # Postgres is also reachable from your machine on port 5433 (so it doesn't clash
 # with a local Postgres on 5432).
 #
-# Set JWT_SECRET (32+ characters) in your shell or a .env file to keep tokens valid
-# across restarts. If it's not set, the app uses a random key.
+# Passwords and secrets come from the .env file next to this one (copy .env.example to .env).
+# Docker Compose reads it automatically.
 services:
   postgres:
     image: postgres:18-alpine
     container_name: splitwise-postgres
     environment:
       POSTGRES_DB: splitwise
-      POSTGRES_USER: splitwise
-      POSTGRES_PASSWORD: splitwise
+      POSTGRES_USER: ${DB_USER:-splitwise}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Copy .env.example to .env and set DB_PASSWORD}
     ports:
       - "5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U splitwise -d splitwise"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-splitwise} -d splitwise"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -33,9 +33,10 @@ services:
         condition: service_healthy   # wait until Postgres accepts connections
     environment:
       DB_URL: jdbc:postgresql://postgres:5432/splitwise
-      DB_USER: splitwise
-      DB_PASSWORD: splitwise
+      DB_USER: ${DB_USER:-splitwise}
+      DB_PASSWORD: ${DB_PASSWORD}
       JWT_SECRET: ${JWT_SECRET:-}
+      JWT_EXPIRATION_MINUTES: ${JWT_EXPIRATION_MINUTES:-60}
     ports:
       - "8080:8080"
 
